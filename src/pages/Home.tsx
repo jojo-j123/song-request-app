@@ -1,50 +1,44 @@
 import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Headphones, LayoutDashboard, LogIn, LogOut, Monitor, Plus, Rocket, Smartphone, Trash2 } from 'lucide-react';
+import { ArrowRight, Headphones, KeyRound, LayoutDashboard, LockKeyhole, Monitor, Music2, Plus, Rocket, Trash2 } from 'lucide-react';
 import { useBackend } from '@/hooks/useEvent';
 import { Atmosphere } from '@/components/fx';
-import { BrandMark, Spinner, useUI } from '@/components/ui';
-import type { AdminIdentity } from '@/lib/backend/types';
-import type { EventInfo } from '@/lib/types';
+import { BrandMark, Segmented, Spinner, useUI } from '@/components/ui';
+import { PinField } from '@/components/admin/common';
+import { isValidPin, type EventInfo } from '@/lib/types';
 import { applyTheme, DEFAULT_THEME } from '@/lib/utils';
 
 export default function Home() {
   const backend = useBackend();
   const nav = useNavigate();
   const { toast, confirm } = useUI();
-  const [admin, setAdmin] = useState<AdminIdentity | null | undefined>(undefined);
-  const [events, setEvents] = useState<EventInfo[]>([]);
+  const [events, setEvents] = useState<EventInfo[] | null>(null);
+  const [tab, setTab] = useState<'new' | 'open'>('new');
   const [name, setName] = useState('');
-  const [date, setDate] = useState('');
   const [pin, setPin] = useState('');
+  const [code, setCode] = useState('');
+  const [openPin, setOpenPin] = useState('');
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => applyTheme(DEFAULT_THEME), []);
-  const refresh = async () => {
-    if (!backend) return;
-    const a = await backend.getAdmin();
-    setAdmin(a);
-    if (a) setEvents(await backend.listEvents());
-  };
+  const refresh = async () => backend && setEvents(await backend.listEvents());
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
 
-  const local = backend?.mode === 'local';
-
   async function create(demo = false) {
     if (!backend) return;
-    if (!demo && !name.trim()) return toast('Give your event a name', 'error');
-    if (!demo && local && pin.trim().length < 4) return toast('Choose a PIN of at least 4 digits', 'error');
+    setError('');
+    if (!demo && !name.trim()) return setError('Give your event a name.');
+    if (!demo && !isValidPin(pin)) return setError('Choose a PIN of 4 to 8 digits.');
     setBusy(true);
-    const r = await backend.createEvent(
-      demo ? { name: 'Encore Showcase', id: 'showcase', pin: '0000', date: new Date().toISOString().slice(0, 10) } : { name, date: date || null, pin },
-    );
+    const r = await backend.createEvent(demo ? { name: 'Encore Showcase', id: 'showcase', pin: '0000' } : { name, pin });
     if (!r.ok || !r.data) {
       setBusy(false);
-      return toast(r.message ?? 'Could not create event', 'error');
+      return setError(r.message ?? 'Could not create the event.');
     }
     if (demo) {
       await backend.admin(r.data.id, { type: 'updateSettings', patch: { demo: { enabled: true, running: true, speed: 1, autoDj: true } } });
@@ -53,34 +47,30 @@ export default function Home() {
     nav(`/admin/${r.data.id}`);
   }
 
+  async function open() {
+    if (!backend) return;
+    setError('');
+    if (!code.trim()) return setError('Enter the event code.');
+    if (!isValidPin(openPin)) return setError('Enter the event PIN.');
+    setBusy(true);
+    const r = await backend.unlockEvent(code, openPin);
+    setBusy(false);
+    if (!r.ok || !r.data) return setError(r.message ?? 'Could not open the event.');
+    nav(`/admin/${r.data.eventId}`);
+  }
+
   return (
     <div className="relative min-h-[100dvh] overflow-hidden bg-ink">
       <div className="fixed inset-0">
         <Atmosphere density={0.8} calm />
       </div>
       <div className="relative z-10 mx-auto max-w-6xl px-5 py-8 lg:py-14">
-        <header className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <BrandMark size={34} />
-            <span className="font-display text-xl font-black tracking-tight">ENCORE</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="chip">{local ? 'Local mode' : backend ? 'Supabase' : '…'}</span>
-            {!local && admin && (
-              <button
-                className="btn-ghost px-3 py-1.5 text-sm"
-                onClick={async () => {
-                  await backend!.signOut();
-                  refresh();
-                }}
-              >
-                <LogOut className="h-4 w-4" /> Sign out
-              </button>
-            )}
-          </div>
+        <header className="flex items-center gap-3">
+          <BrandMark size={34} />
+          <span className="font-display text-xl font-black tracking-tight">ENCORE</span>
         </header>
 
-        <section className="mt-14 grid items-end gap-10 lg:mt-20 lg:grid-cols-[1.2fr_1fr]">
+        <section className="mt-12 grid items-center gap-10 lg:mt-20 lg:grid-cols-[1.15fr_1fr]">
           <div>
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="eyebrow">
               The interactive event music experience
@@ -96,69 +86,108 @@ export default function Home() {
               <span className="text-gradient-anim glow-text">CREATES THE NIGHT.</span>
             </motion.h1>
             <p className="mt-6 max-w-xl text-lg text-white/60">
-              Guests scan, request and vote from their phones. You stay in control from the booth. The LED wall turns every request into a moment.
+              Guests scan, request and vote from their phones. You run it from the booth. The big screen turns every request into a moment.
             </p>
-            <div className="mt-8 flex flex-wrap gap-3 text-sm text-white/55">
-              {[
-                [Smartphone, 'Guest app'],
-                [Monitor, 'LED display'],
-                [Headphones, 'DJ control'],
-              ].map(([I, t]: any) => (
-                <span key={t} className="chip py-1.5">
-                  <I className="h-4 w-4" /> {t}
-                </span>
+            <ol className="mt-8 grid max-w-xl gap-3 sm:grid-cols-3">
+              {['Name your event and pick a PIN', 'Open the big screen', 'Guests scan the QR code'].map((t, i) => (
+                <li key={t} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-3 text-sm text-white/75">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-primary to-magenta font-display text-sm font-black">{i + 1}</span>
+                  {t}
+                </li>
               ))}
-            </div>
+            </ol>
           </div>
 
-          {!backend || admin === undefined ? (
-            <div className="grid h-60 place-items-center">
-              <Spinner />
-            </div>
-          ) : !admin ? (
-            <div className="glass rounded-3xl p-6">
-              <h2 className="font-display text-xl font-bold">Organizer sign in</h2>
-              <p className="mt-1 text-sm text-white/55">Sign in to create events and run the DJ controls.</p>
-              <Link to="/login" className="btn-primary mt-5 w-full py-3.5">
-                <LogIn className="h-4 w-4" /> Sign in / create account
-              </Link>
-            </div>
-          ) : (
-            <div className="glass rounded-3xl p-6">
-              <button onClick={() => create(true)} disabled={busy} className="btn-primary w-full py-4 font-display tracking-wider">
-                <Rocket className="h-5 w-5" /> LAUNCH INSTANT DEMO
-              </button>
-              <p className="mt-2 text-center text-xs text-white/45">Opens the LED display + DJ dashboard with 100 simulated guests{local ? ' · PIN 0000' : ''}</p>
-              <div className="my-5 flex items-center gap-3 text-xs text-white/30">
-                <span className="h-px flex-1 bg-white/10" />
-                or create a real event
-                <span className="h-px flex-1 bg-white/10" />
+          <div className="glass rounded-3xl p-6">
+            {!backend ? (
+              <div className="grid h-60 place-items-center">
+                <Spinner />
               </div>
-              <div className="space-y-3">
-                <input className="field" placeholder="Event name — e.g. Sara & Omar's Wedding" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-                <div className="grid grid-cols-2 gap-3">
-                  <input type="date" className="field" value={date} onChange={(e) => setDate(e.target.value)} />
-                  {local && <input className="field" inputMode="numeric" placeholder="Admin PIN" value={pin} onChange={(e) => setPin(e.target.value)} maxLength={8} />}
-                </div>
-                <button onClick={() => create(false)} disabled={busy} className="btn-ghost w-full py-3.5">
-                  <Plus className="h-4 w-4" /> Create event
-                </button>
-              </div>
-            </div>
-          )}
+            ) : (
+              <>
+                <Segmented
+                  value={tab}
+                  onChange={(v) => {
+                    setTab(v);
+                    setError('');
+                  }}
+                  options={[
+                    { value: 'new', label: <><Plus className="h-4 w-4" /> New event</> },
+                    { value: 'open', label: <><KeyRound className="h-4 w-4" /> Open event</> },
+                  ]}
+                />
+                {tab === 'new' ? (
+                  <form
+                    className="mt-5 space-y-4"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      create(false);
+                    }}
+                  >
+                    <div>
+                      <label className="label" htmlFor="ev-name">Event name</label>
+                      <input id="ev-name" className="field" placeholder="Event name — e.g. Sara & Omar's Wedding" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="ev-pin">PIN for the DJ controls</label>
+                      <PinField id="ev-pin" value={pin} onChange={setPin} placeholder="4–8 digits" />
+                      <p className="mt-1.5 text-xs text-white/45">Anyone with this PIN can run the event. No account or email needed.</p>
+                    </div>
+                    {error && <p className="text-sm text-rose-300">{error}</p>}
+                    <button disabled={busy} className="btn-primary w-full py-4 font-display tracking-wider">
+                      {busy ? <Spinner /> : <>CREATE EVENT <ArrowRight className="h-4 w-4" /></>}
+                    </button>
+                    <button type="button" onClick={() => create(true)} disabled={busy} className="btn-ghost w-full py-3 text-sm">
+                      <Rocket className="h-4 w-4" /> Or try the instant demo (PIN 0000)
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    className="mt-5 space-y-4"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      open();
+                    }}
+                  >
+                    <div>
+                      <label className="label" htmlFor="ev-code">Event code</label>
+                      <input
+                        id="ev-code"
+                        className="field font-mono lowercase"
+                        placeholder="e.g. sara-omar-wedding"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                      />
+                      <p className="mt-1.5 text-xs text-white/45">It's the last part of the guest link: …/guest/<b>code</b></p>
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="open-pin">PIN</label>
+                      <PinField id="open-pin" value={openPin} onChange={setOpenPin} />
+                    </div>
+                    {error && <p className="text-sm text-rose-300">{error}</p>}
+                    <button disabled={busy} className="btn-primary w-full py-4 font-display tracking-wider">
+                      {busy ? <Spinner /> : <>OPEN EVENT <LockKeyhole className="h-4 w-4" /></>}
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
         </section>
 
-        {admin && events.length > 0 && (
+        {events && events.length > 0 && (
           <section className="mt-16">
-            <h2 className="eyebrow mb-4">Your events</h2>
+            <h2 className="eyebrow mb-4">Your events on this device</h2>
             <div className="grid gap-3 md:grid-cols-2">
               {events.map((e) => (
                 <div key={e.id} className="glass flex flex-wrap items-center gap-3 rounded-3xl p-4">
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-display font-bold">{e.name}</div>
                     <div className="text-xs text-white/45">
-                      /{e.id} · {e.status === 'live' ? 'Live' : 'Ended'}
-                      {e.date ? ` · ${e.date}` : ''}
+                      code <span className="font-mono text-white/70">{e.id}</span> · {e.status === 'live' ? 'Live' : 'Ended'}
                     </div>
                   </div>
                   <div className="flex gap-1.5">
@@ -168,18 +197,19 @@ export default function Home() {
                     <Link to={`/dj/${e.id}`} className="btn-ghost px-3 py-2 text-sm" title="DJ mode">
                       <Headphones className="h-4 w-4" />
                     </Link>
-                    <a href={`/display/${e.id}`} target="_blank" rel="noreferrer" className="btn-ghost px-3 py-2 text-sm" title="Display">
+                    <Link to={`/player/${e.id}`} className="btn-ghost px-3 py-2 text-sm" title="Jukebox">
+                      <Music2 className="h-4 w-4" />
+                    </Link>
+                    <a href={`/display/${e.id}`} target="_blank" rel="noreferrer" className="btn-ghost px-3 py-2 text-sm" title="Big screen">
                       <Monitor className="h-4 w-4" />
-                    </a>
-                    <a href={`/guest/${e.id}`} target="_blank" rel="noreferrer" className="btn-ghost px-3 py-2 text-sm" title="Guest page">
-                      <Smartphone className="h-4 w-4" />
                     </a>
                     <button
                       className="btn-ghost px-3 py-2 text-sm text-white/40 hover:text-rose-300"
                       title="Delete event"
                       onClick={async () => {
                         if (await confirm({ title: `Delete “${e.name}”?`, body: 'All requests, votes and settings for this event are permanently deleted.', confirmText: 'Delete', danger: true })) {
-                          await backend!.deleteEvent(e.id);
+                          const r = await backend!.deleteEvent(e.id);
+                          if (!r.ok) toast(r.message ?? 'Could not delete', 'error');
                           refresh();
                         }
                       }}

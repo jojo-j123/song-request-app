@@ -13,9 +13,9 @@ Guests scan a QR code, request songs and vote from their phones. The DJ runs eve
 | `/admin/:eventId` | Full DJ Control Center | Laptop / tablet |
 | `/dj/:eventId` | Simplified booth view | Tablet, big touch targets |
 | `/player/:eventId` | Jukebox: import MP3s, laptop plays requests | The laptop wired to the speakers |
-| `/` and `/login` | Event setup + organizer sign-in | — |
+| `/` | Create an event (name + PIN) or open one (code + PIN) | — |
 
-Stack: React 18 + TypeScript + Vite, Tailwind, Framer Motion, Lucide, Canvas 2D effects, Supabase (Postgres + Auth + Realtime + RLS).
+Stack: React 18 + TypeScript + Vite, Tailwind, Framer Motion, Lucide, Canvas 2D effects, Supabase (Postgres + Realtime + RLS).
 
 ---
 
@@ -54,17 +54,18 @@ Copy `.env.example` to `.env`:
    - **RLS** on every table. Guests are anonymous: they can read public event data, and they can write **only** through `SECURITY DEFINER` RPCs that validate everything server-side:
      - `submit_request`: submissions open, event live, length limits, per-guest limit, queue size, duplicate-song detection, and an idempotency key so retries never create duplicates.
      - `cast_vote`: voting open, song approved, one vote per guest per song per round (enforced by a unique index), one pick per battle, and battle time windows.
-   - Organizers (Supabase Auth users) own their events. All admin writes go through RLS `is_event_owner()` checks.
+   - No accounts: each event has a PIN (run [`0003_pin_access.sql`](supabase/migrations/0003_pin_access.sql)). Entering it gives the device a random token, sent in the `x-encore-admin` header; RLS `is_event_owner()` checks it. PINs are bcrypt-hashed in a table no API role can read; wrong PINs are limited to 10 per 15 minutes per event.
    - Realtime publication for the four tables the UI listens to.
    - With the CLI instead: `supabase link` then `supabase db push`.
-3. **Authentication → Providers:** keep Email enabled. For fast setup, turn off "Confirm email", or leave it on and confirm via inbox.
+3. Run the migrations in order: `0001_init.sql`, `0002_jukebox.sql`, `0003_pin_access.sql`. No Authentication settings are needed.
 4. Put the URL and anon key in `.env` (or your host's env settings) and restart.
 
 **How realtime works:** each screen does one full fetch on (re)connect, then applies row-level deltas from Supabase Realtime. Votes update `song_requests.vote_count`, so phones never refetch the whole event on every vote. Load stays flat with hundreds of guests. Reconnects, `online` events and tab-visibility changes trigger a resync, and a 60-second safety resync catches anything missed.
 
 ## 4. Create an event
 
-1. Open `/`. In Supabase mode, sign in or create an organizer account first.
+1. Open `/`, type the event name and choose a 4–8 digit PIN. That's it: no account, no email.
+   On another phone or laptop: **Open event** → event code (the end of the guest link) + PIN. Change the PIN or lock a shared device in **Settings → Access**.
 2. Enter the event name and date (plus an admin PIN in local mode), then click **Create event**.
 3. You land in `/admin/<event-id>`. Go to **Settings** to set the logo, brand colours, background theme, request limits, countdown length and an optional custom QR destination.
 

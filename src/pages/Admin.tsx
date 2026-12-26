@@ -24,7 +24,7 @@ import { guestUrl, cn } from '@/lib/utils';
 import { BrandMark, ConnectionBadge, FullScreenMessage, Spinner, useUI } from '@/components/ui';
 import { AdminGate, Panel, SongCell, StatCard, useAdminActions } from '@/components/admin/common';
 import { DisplayPanel, EventControls, IconBtn, MomentsPanel, QueuePanel, RequestsPanel, VotingPanel } from '@/components/admin/panels';
-import { DemoPanel, SettingsPanel } from '@/components/admin/settings';
+import { AccessPanel, DemoPanel, SettingsPanel } from '@/components/admin/settings';
 import { Check, X } from 'lucide-react';
 import type { EventSnapshot } from '@/lib/types';
 import type { Backend } from '@/lib/backend';
@@ -76,7 +76,9 @@ function AdminInner({ backend, snap, status }: { backend: Backend; snap: EventSn
           <BrandMark size={26} />
           <div className="min-w-0">
             <div className="truncate font-display font-bold">{snap.event.name}</div>
-            <div className="text-[11px] uppercase tracking-[0.2em] text-white/40">DJ Control Center</div>
+            <div className="text-[11px] uppercase tracking-[0.2em] text-white/40">
+              DJ Control Center · code <span className="font-mono normal-case tracking-normal text-white/70">{eventId}</span>
+            </div>
           </div>
           {snap.settings.demo.enabled && <span className="chip border-amber-300/40 bg-amber-300/10 text-amber-200">DEMO</span>}
           <ConnectionBadge status={status} className="hidden sm:inline-flex" />
@@ -144,6 +146,7 @@ function AdminInner({ backend, snap, status }: { backend: Backend; snap: EventSn
           {section === 'voting' && <VotingPanel snap={snap} run={run} />}
           {section === 'settings' && (
             <div className="space-y-5">
+              <AccessPanel backend={backend} snap={snap} />
               <SettingsPanel snap={snap} run={run} />
               <EventControls snap={snap} run={run} />
             </div>

@@ -8,24 +8,20 @@ import type {
   SubmitInput,
 } from '../types';
 
-export interface AdminIdentity {
-  id: string;
-  email?: string | null;
-}
-
 export interface Backend {
   mode: 'local' | 'supabase';
 
-  // Admin auth
-  getAdmin(): Promise<AdminIdentity | null>;
-  signIn(email: string, password: string): Promise<ActionResult>;
-  signUp(email: string, password: string): Promise<ActionResult>;
-  signOut(): Promise<void>;
-  /** Local mode only: unlock an event's admin with its PIN. */
-  unlockEvent(eventId: string, pin: string): Promise<ActionResult>;
+  // Access: every event has a PIN. No accounts, no email.
+  /** Check the PIN and remember on this device that it may run the event. Returns the event's real code. */
+  unlockEvent(eventId: string, pin: string): Promise<ActionResult<{ eventId: string }>>;
   canAdmin(eventId: string): Promise<boolean>;
+  /** Forget this device's access to an event (or to all events). */
+  lockEvent(eventId?: string): Promise<void>;
+  /** Change the PIN (other devices have to enter the new one). */
+  changePin(eventId: string, pin: string): Promise<ActionResult>;
 
   // Events
+  /** Events this device has unlocked. */
   listEvents(): Promise<EventInfo[]>;
   createEvent(input: CreateEventInput): Promise<ActionResult<EventInfo>>;
   deleteEvent(eventId: string): Promise<ActionResult>;

@@ -3,7 +3,6 @@ import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { Spinner } from './components/ui';
 
 const Home = lazy(() => import('./pages/Home'));
-const Login = lazy(() => import('./pages/Login'));
 const Guest = lazy(() => import('./pages/Guest'));
 const Display = lazy(() => import('./pages/Display'));
 const Admin = lazy(() => import('./pages/Admin'));
@@ -28,7 +27,7 @@ export default function App() {
     <Suspense fallback={<Loading />}>
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/login" element={<Login />} />
+        <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="/guest/:eventId" element={<Guest />} />
         <Route path="/g/:eventId" element={<ShortGuest />} />
         <Route path="/display/:eventId" element={<Display />} />

@@ -28,8 +28,8 @@ console.log('1. Create event');
 const admin = track(await ctx.newPage());
 await admin.goto(BASE + '/');
 await admin.getByPlaceholder(/Event name/).fill('E2E Party');
-await admin.getByPlaceholder('Admin PIN').fill('1234');
-await admin.getByRole('button', { name: /Create event/ }).click();
+await admin.getByLabel('PIN for the DJ controls').fill('1234');
+await admin.getByRole('button', { name: /CREATE EVENT/ }).click();
 await admin.waitForURL(/\/admin\//);
 const eventId = admin.url().split('/admin/')[1];
 ok(eventId === 'e2e-party', 'event created: ' + eventId);
@@ -176,6 +176,29 @@ ok(true, 'guest sees paused state');
 
 await admin.getByRole('button', { name: /Demo mode/ }).first().click();
 await admin.getByRole('button', { name: /^Pause$/ }).click();
+
+console.log('14. PIN access: lock this device, reopen with code + PIN');
+await admin.bringToFront();
+await admin.goto(`${BASE}/admin/${eventId}`);
+await admin.getByRole('button', { name: /^Settings$/ }).first().click();
+await admin.getByRole('button', { name: /Lock this device/ }).click();
+await admin.waitForURL(BASE + '/');
+await admin.goto(`${BASE}/dj/${eventId}`);
+await admin.getByText('Enter the event PIN').waitFor();
+ok(true, 'locked device asks for the PIN');
+await admin.goto(BASE + '/');
+await admin.getByRole('button', { name: /Open event/ }).click();
+await admin.getByLabel('Event code').fill(eventId.toUpperCase());
+await admin.locator('#open-pin').fill('9999');
+await admin.getByRole('button', { name: /OPEN EVENT/ }).click();
+await admin.getByText('Wrong PIN.').waitFor();
+ok(true, 'wrong PIN refused');
+await admin.locator('#open-pin').fill('1234');
+await admin.getByRole('button', { name: /OPEN EVENT/ }).click();
+await admin.waitForURL(new RegExp('/admin/' + eventId + '$'));
+await admin.getByText('DJ Control Center').waitFor();
+ok(true, 'code (any case) + PIN opens the dashboard');
+await admin.screenshot({ path: `${OUT}/home-after.png` });
 
 await browser.close();
 if (errors.length) {

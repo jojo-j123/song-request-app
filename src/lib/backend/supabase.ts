@@ -16,8 +16,11 @@ import type {
   LibraryTrack,
   SongRequest,
 } from '../types';
+import { isValidPin } from '../types';
 import { DEFAULT_SETTINGS, DEFAULT_THEME, slugify, uid } from '../utils';
 import { battleWinner, queueOf } from '../engine';
+
+const EVENT_COLS = 'id, name, logo_url, event_date, theme_config, status, created_at';
 
 const mapEvent = (r: any): EventInfo => ({
   id: r.id,
@@ -134,11 +137,55 @@ interface Cache {
 }
 
 export function createSupabaseBackend(url: string, key: string): Backend {
+  /*
+   * PIN access: unlocking an event gives this device an admin token. It is sent with every
+   * request in the x-encore-admin header, and the database's is_event_owner() checks it.
+   */
+  const TOKENS = 'encore:admin-tokens';
+  const readTokens = (): Record<string, string> => {
+    try {
+      return JSON.parse(localStorage.getItem(TOKENS) ?? '{}');
+    } catch {
+      return {};
+    }
+  };
+  const writeTokens = (t: Record<string, string>) => {
+    try {
+      localStorage.setItem(TOKENS, JSON.stringify(t));
+    } catch {
+      /* private mode: access lasts for this tab only */
+    }
+    memTokens = t;
+  };
+  let memTokens = readTokens();
+  const saveToken = (eventId: string, token: string) => writeTokens({ ...readTokens(), [eventId]: token });
+  const forgetToken = (eventId: string) => {
+    const t = readTokens();
+    delete t[eventId];
+    writeTokens(t);
+  };
+  const withAdmin: typeof fetch = (input, init = {}) => {
+    const tokens = Object.values({ ...memTokens, ...readTokens() });
+    if (!tokens.length) return fetch(input, init);
+    const headers = new Headers(init.headers);
+    headers.set('x-encore-admin', [...new Set(tokens)].join(','));
+    return fetch(input, { ...init, headers });
+  };
+
   const sb: SupabaseClient = createClient(url, key, {
-    auth: { persistSession: true, autoRefreshToken: true },
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: withAdmin },
     realtime: { params: { eventsPerSecond: 20 } },
   });
   const caches = new Map<string, Cache>();
+  // Realtime runs without the admin header, so it never delivers rows only the organizer may see
+  // (e.g. a request that was just rejected). After each organizer change, re-read the event.
+  const resyncers = new Map<string, () => void>();
+  const resyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const scheduleResync = (eventId: string) => {
+    clearTimeout(resyncTimers.get(eventId));
+    resyncTimers.set(eventId, setTimeout(() => resyncers.get(eventId)?.(), 700));
+  };
 
   const err = (e: any, code: ActionResult['code'] = 'error'): ActionResult => ({
     ok: false,
@@ -148,7 +195,7 @@ export function createSupabaseBackend(url: string, key: string): Backend {
 
   async function fetchAll(eventId: string): Promise<Cache> {
     const [ev, st, rq, cmd, bt, lib] = await Promise.all([
-      sb.from('events').select('*').eq('id', eventId).maybeSingle(),
+      sb.from('events').select(EVENT_COLS).eq('id', eventId).maybeSingle(),
       sb.from('event_settings').select('*').eq('event_id', eventId).maybeSingle(),
       sb.from('song_requests').select('*').eq('event_id', eventId).order('queue_position').limit(2000),
       sb.from('event_moments').select('*').eq('event_id', eventId).neq('moment_type', 'battle')
@@ -201,54 +248,54 @@ export function createSupabaseBackend(url: string, key: string): Backend {
   return {
     mode: 'supabase',
 
-    async getAdmin() {
-      const { data } = await sb.auth.getUser();
-      return data.user ? { id: data.user.id, email: data.user.email } : null;
-    },
-    async signIn(email, password) {
-      const { error } = await sb.auth.signInWithPassword({ email, password });
-      return error ? err(error, 'unauthorized') : ok;
-    },
-    async signUp(email, password) {
-      const { data, error } = await sb.auth.signUp({ email, password });
-      if (error) return err(error);
-      return data.session ? ok : { ok: true, code: 'ok', message: 'Check your inbox to confirm your email, then sign in.' };
-    },
-    async signOut() {
-      await sb.auth.signOut();
-    },
-    async unlockEvent() {
-      return { ok: false, code: 'unauthorized', message: 'Sign in with your organizer account.' };
+    async unlockEvent(eventId, pin) {
+      const { data, error } = await sb.rpc('unlock_event', { p_event_id: eventId.trim().toLowerCase(), p_pin: pin.trim() });
+      if (error) return err(error) as ActionResult<{ eventId: string }>;
+      if (!data.ok) return data;
+      saveToken(data.event_id, data.token);
+      return { ok: true, code: 'ok', data: { eventId: data.event_id } };
     },
     async canAdmin(eventId) {
-      const u = await this.getAdmin();
-      if (!u) return false;
-      const { data } = await sb.from('events').select('id').eq('id', eventId).eq('owner_id', u.id).maybeSingle();
+      if (!readTokens()[eventId]) return false;
+      const { data, error } = await sb.rpc('check_admin', { p_event_id: eventId });
+      if (error) return true; // offline: let the device in; the server still checks every change
+      if (!data) forgetToken(eventId); // PIN was changed elsewhere
       return !!data;
+    },
+    async lockEvent(eventId) {
+      if (eventId) forgetToken(eventId);
+      else writeTokens({});
+    },
+    async changePin(eventId, pin) {
+      if (!isValidPin(pin)) return { ok: false, code: 'invalid', message: 'The PIN must be 4 to 8 digits.' };
+      const { data, error } = await sb.rpc('set_event_pin', { p_event_id: eventId, p_pin: pin.trim() });
+      if (error) return err(error);
+      if (data.ok) saveToken(eventId, data.token);
+      return data;
     },
 
     async listEvents() {
-      const u = await this.getAdmin();
-      if (!u) return [];
-      const { data } = await sb.from('events').select('*').eq('owner_id', u.id).order('created_at', { ascending: false });
+      const ids = Object.keys(readTokens());
+      if (!ids.length) return [];
+      const { data } = await sb.from('events').select(EVENT_COLS).in('id', ids).order('created_at', { ascending: false });
       return (data ?? []).map(mapEvent);
     },
     async createEvent(input) {
-      const base = slugify(input.id || input.name) || 'event';
-      for (let i = 0; i < 5; i++) {
-        const id = i === 0 ? base : `${base}-${uid().slice(0, 4)}`;
-        const { data, error } = await sb
-          .from('events')
-          .insert({ id, name: input.name.trim() || 'Untitled Event', event_date: input.date || null })
-          .select()
-          .single();
-        if (!error) return { ok: true, code: 'ok', data: mapEvent(data) };
-        if (error.code !== '23505') return err(error) as ActionResult<EventInfo>;
-      }
-      return { ok: false, code: 'error', message: 'Could not allocate an event id.' };
+      if (!isValidPin(input.pin)) return { ok: false, code: 'invalid', message: 'The PIN must be 4 to 8 digits.' };
+      const { data, error } = await sb.rpc('create_event', {
+        p_id: slugify(input.id || input.name) || 'event',
+        p_name: input.name.trim() || 'Untitled Event',
+        p_pin: input.pin.trim(),
+      });
+      if (error) return err(error) as ActionResult<EventInfo>;
+      if (!data.ok) return data;
+      saveToken(data.data.id, data.token);
+      if (input.date) await sb.from('events').update({ event_date: input.date }).eq('id', data.data.id);
+      return { ok: true, code: 'ok', data: mapEvent({ ...data.data, event_date: input.date ?? data.data.event_date }) };
     },
     async deleteEvent(eventId) {
       const { error } = await sb.from('events').delete().eq('id', eventId);
+      if (!error) forgetToken(eventId);
       return error ? err(error) : ok;
     },
 
@@ -333,9 +380,11 @@ export function createSupabaseBackend(url: string, key: string): Backend {
       window.addEventListener('offline', onOffline);
       document.addEventListener('visibilitychange', onVisible);
       const safety = setInterval(resync, 60_000);
+      resyncers.set(eventId, resync);
       return () => {
         closed = true;
         clearInterval(safety);
+        if (resyncers.get(eventId) === resync) resyncers.delete(eventId);
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
         document.removeEventListener('visibilitychange', onVisible);
@@ -567,6 +616,7 @@ export function createSupabaseBackend(url: string, key: string): Backend {
             break;
           }
         }
+        scheduleResync(eventId);
         return ok;
       } catch (e) {
         return err(e);

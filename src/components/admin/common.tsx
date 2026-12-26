@@ -1,9 +1,9 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Lock, LogIn } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import type { Backend } from '@/lib/backend';
 import type { AdminAction, SongRequest } from '@/lib/types';
-import { Artwork, BrandMark, FullScreenMessage, Spinner, useUI } from '@/components/ui';
+import { Artwork, BrandMark, Spinner, useUI } from '@/components/ui';
 import { useAdminGate } from '@/hooks/useAdminGate';
 import { cn, timeAgo } from '@/lib/utils';
 
@@ -26,10 +26,45 @@ export function useAdminActions(backend: Backend | null, eventId: string) {
   return { run, busy };
 }
 
+/** Big, phone-friendly PIN input (digits only, 4–8). */
+export function PinField({
+  id,
+  value,
+  onChange,
+  placeholder = '••••',
+  autoFocus,
+}: {
+  id?: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+}) {
+  return (
+    <div className="relative">
+      <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
+      <input
+        id={id}
+        className="field pl-11 text-center font-mono text-xl tracking-[0.5em] placeholder:text-base placeholder:tracking-normal"
+        type="password"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        autoComplete="off"
+        maxLength={8}
+        autoFocus={autoFocus}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 8))}
+      />
+    </div>
+  );
+}
+
 export function AdminGate({ backend, eventId, children }: { backend: Backend | null; eventId: string; children: ReactNode }) {
   const { state, recheck } = useAdminGate(backend, eventId);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   if (!backend || state === 'checking')
     return (
       <div className="grid min-h-[100dvh] place-items-center bg-ink">
@@ -37,44 +72,37 @@ export function AdminGate({ backend, eventId, children }: { backend: Backend | n
       </div>
     );
   if (state === 'allowed') return <>{children}</>;
-  if (backend.mode === 'supabase')
-    return (
-      <FullScreenMessage title="Organizer access only">
-        <p>Sign in with the account that owns this event.</p>
-        <Link to={`/login?next=${encodeURIComponent(location.pathname)}`} className="btn-primary mt-6 px-6 py-3">
-          <LogIn className="h-4 w-4" /> Sign in
-        </Link>
-      </FullScreenMessage>
-    );
   return (
     <div className="grid min-h-[100dvh] place-items-center bg-ink p-6">
       <form
         className="glass w-full max-w-sm rounded-3xl p-8 text-center"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (!pin) return setError('Enter the PIN.');
+          setBusy(true);
           const r = await backend.unlockEvent(eventId, pin);
+          setBusy(false);
           if (r.ok) recheck();
-          else setError(r.message ?? 'Wrong PIN');
+          else {
+            setError(r.message ?? 'Wrong PIN');
+            setPin('');
+          }
         }}
       >
         <BrandMark size={44} className="mx-auto" />
-        <h1 className="mt-5 font-display text-xl font-bold">Unlock DJ controls</h1>
-        <p className="mt-1 text-sm text-white/55">Enter the event PIN you set when creating “{eventId}”.</p>
-        <div className="relative mt-6">
-          <Lock className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
-          <input
-            className="field pl-11 text-center font-mono tracking-[0.5em]"
-            inputMode="numeric"
-            autoFocus
-            placeholder="••••"
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-          />
+        <h1 className="mt-5 font-display text-xl font-bold">Enter the event PIN</h1>
+        <p className="mt-1 text-sm text-white/55">
+          To run <span className="font-mono text-white/80">{eventId}</span>. This device remembers it afterwards.
+        </p>
+        <div className="mt-6">
+          <PinField value={pin} onChange={setPin} autoFocus />
         </div>
         {error && <p className="mt-2 text-sm text-rose-300">{error}</p>}
-        <button className="btn-primary mt-5 w-full py-3">Unlock</button>
+        <button className="btn-primary mt-5 w-full py-3.5" disabled={busy}>
+          {busy ? <Spinner /> : 'Unlock'}
+        </button>
         <Link to="/" className="mt-4 block text-sm text-white/50 hover:text-white">
-          ← Back to events
+          ← Home
         </Link>
       </form>
     </div>

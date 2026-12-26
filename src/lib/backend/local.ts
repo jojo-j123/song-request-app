@@ -7,7 +7,7 @@
  * Limitation (by design): phones on other devices can't reach this data. Use Supabase for real events.
  */
 import type { Backend } from './types';
-import type { ActionResult, EventInfo, EventSnapshot } from '../types';
+import { isValidPin, type ActionResult, type EventInfo, type EventSnapshot } from '../types';
 import {
   applyAdmin,
   castVote,
@@ -96,24 +96,25 @@ export function createLocalBackend(): Backend {
   return {
     mode: 'local',
 
-    async getAdmin() {
-      return { id: 'local-admin', email: null };
-    },
-    async signIn() {
-      return { ok: true, code: 'ok' };
-    },
-    async signUp() {
-      return { ok: true, code: 'ok' };
-    },
-    async signOut() {
-      for (const id of readIndex()) localStorage.removeItem(K.unlocked(id));
+    async lockEvent(eventId) {
+      for (const id of eventId ? [eventId] : readIndex()) localStorage.removeItem(K.unlocked(id));
     },
     async unlockEvent(eventId, pin) {
-      const s = read(eventId);
-      if (!s) return { ok: false, code: 'not_found', message: 'Event not found on this device.' };
+      const id = eventId.trim().toLowerCase();
+      const s = read(id);
+      if (!s) return { ok: false, code: 'not_found', message: 'No event with that code on this device.' };
       if (s.adminPin !== (await sha(pin.trim()))) return { ok: false, code: 'unauthorized', message: 'Wrong PIN.' };
-      localStorage.setItem(K.unlocked(eventId), '1');
-      return { ok: true, code: 'ok' };
+      localStorage.setItem(K.unlocked(id), '1');
+      return { ok: true, code: 'ok', data: { eventId: id } };
+    },
+    async changePin(eventId, pin) {
+      if (!isValidPin(pin)) return { ok: false, code: 'invalid', message: 'The PIN must be 4 to 8 digits.' };
+      if (localStorage.getItem(K.unlocked(eventId)) !== '1') return { ok: false, code: 'unauthorized', message: 'Unlock the event first.' };
+      const hash = await sha(pin.trim());
+      return mutate(eventId, (s) => {
+        s.adminPin = hash;
+        return { ok: true, code: 'ok' };
+      });
     },
     async canAdmin(eventId) {
       return localStorage.getItem(K.unlocked(eventId)) === '1';
@@ -121,12 +122,14 @@ export function createLocalBackend(): Backend {
 
     async listEvents() {
       return readIndex()
+        .filter((id) => localStorage.getItem(K.unlocked(id)) === '1')
         .map((id) => read(id)?.event)
         .filter(Boolean)
         .sort((a, b) => b!.createdAt.localeCompare(a!.createdAt)) as EventInfo[];
     },
 
     async createEvent(input) {
+      if (!isValidPin(input.pin)) return { ok: false, code: 'invalid', message: 'The PIN must be 4 to 8 digits.' };
       const base = slugify(input.id || input.name) || 'event';
       let id = base;
       while (read(id)) id = `${base}-${uid().slice(0, 4)}`;
@@ -139,7 +142,7 @@ export function createLocalBackend(): Backend {
         status: 'live',
         createdAt: nowIso(),
       };
-      const state = createState(event, await sha((input.pin ?? '0000').trim()));
+      const state = createState(event, await sha(input.pin.trim()));
       write(state);
       localStorage.setItem(K.index, JSON.stringify([...new Set([...readIndex(), id])]));
       localStorage.setItem(K.unlocked(id), '1');

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { FlaskConical, Gauge, Image as ImageIcon, Pause, Play, RotateCcw, Save, Settings2 } from 'lucide-react';
+import { Copy, FlaskConical, KeyRound, Lock, Gauge, Image as ImageIcon, Pause, Play, RotateCcw, Save, Settings2 } from 'lucide-react';
 import type { BackgroundTheme, EventSnapshot, ThemeConfig } from '@/lib/types';
 import { DEFAULT_THEME, guestUrl } from '@/lib/utils';
 import { Segmented, Toggle, useUI } from '@/components/ui';
-import { Panel, useAdminActions } from './common';
+import { useNavigate } from 'react-router-dom';
+import type { Backend } from '@/lib/backend';
+import { isValidPin } from '@/lib/types';
+import { Panel, PinField, useAdminActions } from './common';
 
 type Run = ReturnType<typeof useAdminActions>['run'];
 
@@ -213,6 +216,68 @@ export function DemoPanel({ snap, run }: { snap: EventSnapshot; run: Run }) {
         </button>
       </div>
       {d.running && <p className="mt-3 text-xs text-amber-200/80">Keep this tab open — it drives the simulation for every connected screen.</p>}
+    </Panel>
+  );
+}
+
+/* ================================================================== ACCESS */
+export function AccessPanel({ backend, snap }: { backend: Backend; snap: EventSnapshot }) {
+  const { toast, confirm } = useUI();
+  const nav = useNavigate();
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const id = snap.event.id;
+  return (
+    <Panel title="Access" icon={<KeyRound className="h-4 w-4 text-cyan" />}>
+      <div className="grid gap-5 lg:grid-cols-3">
+        <div>
+          <div className="label">Event code</div>
+          <button
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-left"
+            onClick={() => {
+              navigator.clipboard?.writeText(id);
+              toast('Event code copied');
+            }}
+          >
+            <span className="truncate font-mono text-lg">{id}</span>
+            <Copy className="h-4 w-4 shrink-0 text-white/50" />
+          </button>
+          <p className="mt-1.5 text-xs text-white/45">On another phone or laptop: Home → Open event → this code + the PIN.</p>
+        </div>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!isValidPin(pin)) return toast('The PIN must be 4 to 8 digits', 'error');
+            if (!(await confirm({ title: 'Change the PIN?', body: 'Every other device running this event will have to enter the new PIN.', confirmText: 'Change PIN' }))) return;
+            setBusy(true);
+            const r = await backend.changePin(id, pin);
+            setBusy(false);
+            if (r.ok) {
+              setPin('');
+              toast('PIN changed');
+            } else toast(r.message ?? 'Could not change the PIN', 'error');
+          }}
+        >
+          <div className="label">New PIN</div>
+          <PinField value={pin} onChange={setPin} placeholder="4–8 digits" />
+          <button className="btn-ghost mt-2 w-full py-2.5 text-sm" disabled={busy || !pin}>
+            Change PIN
+          </button>
+        </form>
+        <div>
+          <div className="label">This device</div>
+          <button
+            className="btn-ghost w-full py-3 text-sm"
+            onClick={async () => {
+              await backend.lockEvent(id);
+              nav('/');
+            }}
+          >
+            <Lock className="h-4 w-4" /> Lock this device
+          </button>
+          <p className="mt-1.5 text-xs text-white/45">Use this on a shared laptop: the PIN will be needed again here.</p>
+        </div>
+      </div>
     </Panel>
   );
 }

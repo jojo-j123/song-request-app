@@ -191,9 +191,13 @@ export type AdminAction =
 
 export interface CreateEventInput {
   name: string;
+  /** 4–8 digits; whoever knows it can run the event. */
+  pin: string;
   date?: string | null;
-  pin?: string; // local mode admin PIN
   id?: string;
 }
+
+/** PIN rules shared by every screen and both backends. */
+export const isValidPin = (pin: string) => /^[0-9]{4,8}$/.test(pin.trim());
 
 export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
