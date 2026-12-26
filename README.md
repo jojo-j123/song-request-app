@@ -66,8 +66,7 @@ Copy `.env.example` to `.env`:
 
 1. Open `/`, type the event name and choose a 4–8 digit PIN. That's it: no account, no email.
    On another phone or laptop: **Open event** → event code (the end of the guest link) + PIN. Change the PIN or lock a shared device in **Settings → Access**.
-2. Enter the event name and date (plus an admin PIN in local mode), then click **Create event**.
-3. You land in `/admin/<event-id>`. Go to **Settings** to set the logo, brand colours, background theme, request limits, countdown length and an optional custom QR destination.
+2. You land in `/admin/<event-id>`. Go to **Settings** to set the logo, brand colours, background theme, request limits, countdown length and an optional custom QR destination.
 
 You can run multiple events side by side. Each has its own queue, votes, settings and branding.
 
